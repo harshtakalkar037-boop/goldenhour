@@ -34,8 +34,16 @@ export function DispatchPage() {
   const resultBounds = useMemo(() => {
     if (!result) return null;
     const pts: [number, number][] = [[result.crash.lat, result.crash.lon]];
-    result.recommendations.forEach((r) => pts.push(...(r.route ?? [])));
-    if (result.stabilise_first?.route) pts.push(...result.stabilise_first.route);
+    result.recommendations.forEach((r) => {
+      pts.push(...(r.route_geometry?.road ?? r.route ?? []));
+      r.route_geometry?.access.forEach((connector) => pts.push(...connector));
+    });
+    if (result.stabilise_first?.route_geometry) {
+      pts.push(...result.stabilise_first.route_geometry.road);
+      result.stabilise_first.route_geometry.access.forEach((connector) => pts.push(...connector));
+    } else if (result.stabilise_first?.route) {
+      pts.push(...result.stabilise_first.route);
+    }
     return boundsOf(pts);
   }, [result]);
 
@@ -77,15 +85,27 @@ export function DispatchPage() {
               <GeoJSON data={network.data as unknown as GeoJSON.FeatureCollection} interactive={false}
                 style={() => ({ color: "#94a3b8", weight: 3, opacity: 0.6 })} />
             )}
-            {result?.recommendations.map((r, i) => i !== active && r.route && (
-              <Polyline key={`r${i}`} positions={r.route} pathOptions={{ color: "#64748b", weight: 4, dashArray: "6 8", opacity: 0.8 }} />
+            {result?.recommendations.map((r, i) => i !== active && (r.route_geometry?.road ?? r.route) && (
+              <Polyline key={`r${i}`} positions={r.route_geometry?.road ?? r.route!}
+                pathOptions={{ color: "#64748b", weight: 4, dashArray: "6 8", opacity: 0.8 }} />
             ))}
-            {result?.stabilise_first?.route && (
-              <Polyline positions={result.stabilise_first.route} pathOptions={{ color: "#0f766e", weight: 5, dashArray: "2 8" }} />
+            {result?.stabilise_first && (result.stabilise_first.route_geometry?.road ?? result.stabilise_first.route) && (
+              <Polyline positions={result.stabilise_first.route_geometry?.road ?? result.stabilise_first.route!}
+                pathOptions={{ color: "#0f766e", weight: 5, dashArray: "2 8" }} />
             )}
-            {result?.recommendations[active]?.route && (
-              <Polyline positions={result.recommendations[active].route!} pathOptions={{ color: "#b3261e", weight: 6 }} />
+            {result?.recommendations[active] && (result.recommendations[active].route_geometry?.road ?? result.recommendations[active].route) && (
+              <Polyline positions={result.recommendations[active].route_geometry?.road ?? result.recommendations[active].route!}
+                pathOptions={{ color: "#b3261e", weight: 6 }} />
             )}
+            {/* Dashed lines are approximate access connectors, not mapped roads. */}
+            {result?.recommendations.map((r, i) => (r.route_geometry?.access ?? []).map((connector, j) => (
+              <Polyline key={`access-${i}-${j}`} positions={connector}
+                pathOptions={{ color: i === active ? "#b3261e" : "#64748b", weight: 2, dashArray: "3 7", opacity: 0.65 }} />
+            )))}
+            {result?.stabilise_first?.route_geometry?.access.map((connector, i) => (
+              <Polyline key={`stabilise-access-${i}`} positions={connector}
+                pathOptions={{ color: "#0f766e", weight: 2, dashArray: "3 7", opacity: 0.65 }} />
+            ))}
             {point && <Marker position={point} icon={ICONS.crash}><Popup>Crash location</Popup></Marker>}
             {result?.recommendations.map((r, i) => (
               <Marker key={r.hospital.id} position={[r.hospital.lat, r.hospital.lon]} icon={ICONS.rank(i + 1)}
@@ -133,6 +153,9 @@ export function DispatchPage() {
               {result.recommendations.map((r, i) => (
                 <ResultCard key={r.hospital.id} card={r} rank={i + 1} active={i === active} onSelect={() => setActive(i)} />
               ))}
+              <p className="muted small">
+                <b>Map key:</b> solid lines follow mapped roads; dashed links are estimated access connectors to nearby roads, not drivable road segments.
+              </p>
               <p className="muted small">
                 Score = travel time × {result.params.speed_factor} (calibration) + {result.params.non_designated_penalty_min} min if not
                 scheme-designated + {result.params.low_confidence_penalty_min} min if low data confidence. Lowest score ranks first.
