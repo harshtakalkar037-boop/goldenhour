@@ -1,6 +1,8 @@
 # GoldenHour
 
-**Getting road-crash victims to a hospital that can treat them, within the first hour.**
+**The first-hour response platform for road-crash emergencies.**
+
+> From crash location to capable care: measure highway access, expose trauma-care gaps, and support evidence-informed hospital dispatch.
 
 GoldenHour is a web application with two parts:
 
@@ -13,24 +15,68 @@ GoldenHour is a web application with two parts:
 |---|---|
 | ![Coverage](docs/screenshots/coverage.png) | ![Dispatch](docs/screenshots/dispatch.png) |
 
-*(Screenshots use the fictional demo region. Map tiles were blocked in the test environment, which is why the background is grey.)*
+*Screenshots use the fictional demo region and are illustrative, not real-world coverage evidence.*
 
 ---
 
 ## Contents
-1. [Quick start (5 minutes, demo data)](#quick-start-5-minutes-demo-data)
-2. [Using real data for a state](#using-real-data-for-a-state)
-3. [Configuration](#configuration)
-4. [Running with PostgreSQL](#running-with-postgresql)
-5. [Deployment with Docker](#deployment-with-docker)
-6. [Testing](#testing)
-7. [Project structure](#project-structure)
-8. [How it works](#how-it-works)
-9. [Known limitations](#known-limitations)
+1. [Problem and solution](#problem-and-solution)
+2. [Core capabilities](#core-capabilities)
+3. [Routing and map accuracy](#routing-and-map-accuracy)
+4. [Quick start](#quick-start)
+5. [Real-world data setup](#real-world-data-setup)
+6. [Architecture](#architecture)
+7. [Configuration](#configuration)
+8. [Testing and validation](#testing-and-validation)
+9. [Limitations and responsible use](#limitations-and-responsible-use)
 
 Further documentation: [Architecture](docs/ARCHITECTURE.md) · [API reference](docs/API.md) · [Test report](docs/TESTING.md) · OpenAPI spec: `docs/openapi.json`, plus live interactive docs at `/docs` when the server runs.
 
 ---
+
+## Problem and solution
+
+A crash victim's outcome can depend on reaching the right level of emergency care quickly. The nearest facility by straight-line distance may not have the required trauma capability, and a highway segment may be far outside a suitable hospital's response window.
+
+GoldenHour addresses two linked planning and operational questions:
+
+- **Where are the highway stretches with poor access to capable emergency care?**
+- **For a reported crash, which reachable hospitals are appropriate for the reported severity, and what road route connects them?**
+
+The platform is designed for emergency-response planning and dispatcher decision support. It does not replace emergency medical judgement, ambulance dispatch protocols, or verification by local authorities.
+
+## Core capabilities
+
+| Capability | What it provides | Why it matters |
+|---|---|---|
+| State/highway coverage | Road segments classified by estimated travel time to qualifying hospitals | Highlights areas outside the target response window |
+| District and highway analytics | Coverage summaries, reachable kilometres, and gap percentages | Helps compare underserved regions |
+| Golden-hour gap ranking | Ranked low-coverage stretches with map geometry | Focuses infrastructure and service planning |
+| What-if trauma-centre planner | Recalculates coverage after proposed hospital locations | Tests potential investments before implementation |
+| Severity-aware dispatch | Up to three suitable hospitals ranked by route time, capability, scheme status, and data confidence | Avoids choosing a nearby but unsuitable facility |
+| Stabilise-first indication | Identifies a nearby stabilisation option when a capable hospital is beyond the threshold | Makes a potential transfer pathway visible |
+| Hospital and user management | Hospital data import/editing, confidence labels, and role-based access | Supports controlled operational data maintenance |
+
+### Hospital capability model
+
+| Level | Simplified criteria | Intended dispatch use |
+|---|---|---|
+| **L1 — Trauma** | 24×7 emergency, CT, general surgery, plus neurosurgery or orthopaedics | Critical injuries |
+| **L2 — Emergency** | 24×7 emergency, X-ray, and general surgery | Serious injuries |
+| **L3 — Stabilisation** | 24×7 emergency care | Minor cases or initial stabilisation where appropriate |
+
+These levels are simplified operational labels based on the project rules. They are not a certification of clinical capacity.
+
+## Routing and map accuracy
+
+GoldenHour builds a routable road graph from OpenStreetMap road geometry. The built-in engine respects mapped one-way directions, snaps points to nearby road geometry, and calculates travel time using road-class speed assumptions. An optional OSRM router can provide turn-aware road routes.
+
+**Important map distinction:** a crash or hospital point may not lie exactly on a mapped road. The router estimates a short access hop between the point and the nearest road. That hop is a travel-time assumption, not a road. Dispatch responses expose two separate geometry fields:
+
+- `route_geometry.road`: the road-network route geometry. This is drawn as the solid route line.
+- `route_geometry.access`: separate straight-line connectors from the crash/hospital point to the mapped road, drawn as dashed approximate access links.
+
+This prevents estimated off-road connectors from being presented as real roads (including apparent lines across water). It does not guarantee that OpenStreetMap data is complete or that a selected connector is physically traversable. Verify the route and access point before operational use.
 
 ## Quick start (5 minutes, demo data)
 
@@ -70,7 +116,7 @@ Open **http://localhost:8000** and sign in. More users (dispatchers, planners) c
 
 ---
 
-## Using real data for a state
+## Real-world data setup
 
 All inputs are open data. Default state: Maharashtra, but any region works.
 
@@ -166,7 +212,9 @@ You still run `import-roads`, because GoldenHour needs it to build the highway s
 
 ---
 
-## Testing
+## Testing and validation
+
+The project includes backend routing, OSM import, API and permissions tests, frontend type/build tests, and browser end-to-end workflows. Run these locally before submission or deployment.
 
 ```bash
 # Backend unit + API tests (SQLite by default)
@@ -187,7 +235,22 @@ python backend/scripts/benchmark.py
 
 ---
 
-## Project structure
+## Architecture
+
+GoldenHour combines a React + Leaflet frontend, FastAPI backend, SQLAlchemy persistence, and a road-routing layer built from OpenStreetMap data. SQLite supports local demonstration; PostgreSQL is supported for deployment. Coverage and dispatch calculations run on the backend.
+
+```
+Browser (React + Leaflet)
+        │ authenticated JSON API
+        ▼
+FastAPI ─────────────── PostgreSQL / SQLite
+  ├── coverage and what-if services
+  ├── severity-aware dispatch scoring
+  ├── hospital and user management
+  └── routing engine ── OSM-derived graph / optional OSRM
+```
+
+### Project structure
 
 ```
 goldenhour/
@@ -238,11 +301,15 @@ goldenhour/
 
 ---
 
-## Known limitations
+## Limitations and responsible use
 
-- **Travel times are modelled, not measured.** They use typical speeds per road class, scaled by your calibration factor. There is no live traffic or time-of-day variation.
+- **Travel times are modelled, not measured.** The built-in engine uses typical speeds per road class and a calibration factor. It does not include live traffic, time-of-day variation, emergency-driving conditions, or incident delays.
 - **No ambulance-base data.** Coverage measures *crash site → hospital*. If you have ambulance base locations, the full chain (base → scene → hospital) is a natural extension.
 - **Divided highways** mapped as two one-way roads in OSM are sampled twice, which slightly over-weights them in length percentages.
 - **Turn restrictions** are not modelled by the built-in router (OSRM does model them).
-- **Hospital data quality** is the main risk. The app makes confidence visible, but it cannot verify facilities itself.
+- **Hospital data quality** is a major risk. Confidence labels communicate record quality, but the platform cannot independently verify facilities, equipment, staffing, beds, or scheme designation.
+- **Access connectors** are estimated straight-line links, not verified drivable connections. They are separated visually from the mapped road route.
+- **Map accuracy depends on OSM completeness.** Missing, outdated, private, restricted, or incorrectly tagged roads can affect reachability and route geometry.
+- **Demo data is fictional.** Included demo results must not be interpreted as a real Maharashtra emergency-coverage assessment.
+- **Not for autonomous emergency decisions.** Dispatchers must follow local protocols and verify hospital availability and suitability before transport.
 - The login rate limiter is in memory (per server process). For multiple server instances, add a shared limiter (for example at the reverse proxy).
