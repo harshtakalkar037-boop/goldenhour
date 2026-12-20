@@ -105,7 +105,11 @@ def test_dispatch_critical_recommends_l1_with_route(client, auth):
     assert [x["score"] for x in recs] == sorted(x["score"] for x in recs)
     top = recs[0]
     assert top["hospital"]["name"] == "Demo City Trauma Centre"
-    assert top["route"][0] == [18.55, 70.10] and top["distance_km"] > 30
+    assert top["distance_km"] > 30
+    geometry = top["route_geometry"]
+    assert geometry and len(geometry["road"]) >= 2
+    assert isinstance(geometry["access"], list)
+    assert top["route"] == geometry["road"]
     # the closest facility is a lower-level hospital, so it is not the recommendation
     assert d["nearest_any"]["hospital"]["name"] == "Arvali Sub-District Hospital"
     assert d["nearest_is_recommended"] is False and d["time_cost_vs_nearest_min"] > 0
