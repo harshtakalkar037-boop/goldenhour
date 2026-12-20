@@ -61,9 +61,11 @@ def run_dispatch(db: Session, cfg: ScoringConfig, lat: float, lon: float, severi
                "penalties": o["penalties"], "meets_severity": o["capable"],
                "within_golden_hour": o["eta_min"] <= cfg.golden_hour_min}
         if with_route:
-            coords, km = travel.route_to(o["i"])
-            out["route"] = coords
-            out["distance_km"] = None if km is None else round(km, 1)
+            geometry = travel.route_geometry_to(o["i"])
+            out["route_geometry"] = geometry.as_dict() if geometry else None
+            # Keep the legacy route key road-only; never draw access hops as road.
+            out["route"] = geometry.road if geometry else []
+            out["distance_km"] = None if geometry is None else round(geometry.distance_km, 1)
         return out
 
     capable = sorted((o for o in options if o["capable"]), key=lambda o: (o["score"], o["eta_min"]))
@@ -92,9 +94,9 @@ def run_dispatch(db: Session, cfg: ScoringConfig, lat: float, lon: float, severi
         "router": router.kind,
     }
     logged = {k: v for k, v in result.items()}
-    logged["recommendations"] = [{k: v for k, v in r.items() if k != "route"} for r in top]
+    logged["recommendations"] = [{k: v for k, v in r.items() if k not in {"route", "route_geometry"}} for r in top]
     if stabilise:
-        logged["stabilise_first"] = {k: v for k, v in stabilise.items() if k != "route"}
+        logged["stabilise_first"] = {k: v for k, v in stabilise.items() if k not in {"route", "route_geometry"}}
     entry = DispatchLog(user_id=user_id, lat=lat, lon=lon, severity=severity,
                         recommended_hospital_id=best["h"].id if best else None,
                         eta_min=best["eta_min"] if best else None, golden_hour_gap=gap, result=logged)
