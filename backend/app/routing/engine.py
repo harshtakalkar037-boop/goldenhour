@@ -58,6 +58,26 @@ class Snap:
     access_km: float   # straight-line hop from the original point to the road
 
 
+@dataclass
+class RouteGeometry:
+    """Mapped road route with separately represented estimated access connectors."""
+    road: list[list[float]]
+    access: list[list[list[float]]]
+    distance_km: float
+
+    def as_dict(self) -> dict:
+        return {"road": self.road, "access": self.access, "distance_km": round(self.distance_km, 2)}
+
+
+def _dedupe_consecutive(points: list[list[float]]) -> list[list[float]]:
+    result: list[list[float]] = []
+    for point in points:
+        point = [round(float(point[0]), 6), round(float(point[1]), 6)]
+        if not result or point != result[-1]:
+            result.append(point)
+    return result
+
+
 class _BuiltinTravel:
     def __init__(self, router: "BuiltinRouter", origin: LatLon, osnap: Snap | None, targets: list[LatLon],
                  tsnaps: list[Snap | None], dist: np.ndarray | None, pred: np.ndarray | None):
@@ -82,31 +102,53 @@ class _BuiltinTravel:
                 self.times_s.append(best[0] + router.access_s(osnap.access_km) + router.access_s(ts.access_km))
                 self._how.append(best)
 
-    def route_to(self, i: int) -> tuple[list[list[float]], float | None]:
+    def route_geometry_to(self, i: int) -> RouteGeometry | None:
+        """Return mapped road geometry separately from estimated off-road access hops."""
         how, ts = self._how[i], self.tsnaps[i]
-        if how is None:
-            return [], None
+        if how is None or self.osnap is None or ts is None:
+            return None
         r = self.r
-        start = [[self.origin[0], self.origin[1]]]
-        end = [[self.targets[i][0], self.targets[i][1]]]
         if how[1] == "direct":
-            coords = r._vertices_between(self.osnap.gi, ts.gi)
-            length = abs(ts.off_m - self.osnap.off_m)
+            road = r._vertices_between(self.osnap.gi, ts.gi)
+            road_distance_km = abs(ts.off_m - self.osnap.off_m) / 1000.0
         else:
             nodes = [how[2]]
             while True:
-                p = int(self.pred[nodes[-1]])
-                if p < 0 or p == r.n:  # r.n is the virtual origin node
+                previous = int(self.pred[nodes[-1]])
+                if previous < 0 or previous == r.n:
                     break
-                nodes.append(p)
+                nodes.append(previous)
             nodes.reverse()
             first = nodes[0]
             lead = r._vertices_to_node(self.osnap, first)
-            mid, mid_len = r.path_geometry(nodes)
+            middle, middle_distance_m = r.path_geometry(nodes)
             tail = r._vertices_to_node(ts, nodes[-1])[::-1]
-            coords = lead + mid[1:] + tail[1:]
-            length = r._dist_to_node(self.osnap, first) + mid_len + r._dist_to_node(ts, nodes[-1])
-        return start + coords + end, length / 1000 + self.osnap.access_km + ts.access_km
+            road = lead + middle[1:] + tail[1:]
+            road_distance_km = (
+                r._dist_to_node(self.osnap, first) + middle_distance_m
+                + r._dist_to_node(ts, nodes[-1])
+            ) / 1000.0
+
+        road = _dedupe_consecutive(road)
+        origin_snap = [float(r.geom_lat[self.osnap.gi]), float(r.geom_lon[self.osnap.gi])]
+        target_snap = [float(r.geom_lat[ts.gi]), float(r.geom_lon[ts.gi])]
+        access = []
+        if self.osnap.access_km > 0.005:
+            access.append([[self.origin[0], self.origin[1]], origin_snap])
+        if ts.access_km > 0.005:
+            access.append([target_snap, [self.targets[i][0], self.targets[i][1]]])
+        return RouteGeometry(
+            road=road,
+            access=access,
+            distance_km=road_distance_km + self.osnap.access_km + ts.access_km,
+        )
+
+    def route_to(self, i: int) -> tuple[list[list[float]], float | None]:
+        """Compatibility wrapper; route coordinates now contain actual road geometry only."""
+        geometry = self.route_geometry_to(i)
+        if geometry is None:
+            return [], None
+        return geometry.road, geometry.distance_km
 
 
 class BuiltinRouter:
@@ -325,8 +367,13 @@ class _OSRMTravel:
         self.origin_snapped = any(t is not None for t in times) or not targets
         self.origin_access_km = 0.0
 
+    def route_geometry_to(self, i: int) -> RouteGeometry:
+        road, distance = self.r.route(self.origin, self.targets[i])
+        return RouteGeometry(road=road, access=[], distance_km=distance or 0.0)
+
     def route_to(self, i: int) -> tuple[list[list[float]], float | None]:
-        return self.r.route(self.origin, self.targets[i])
+        geometry = self.route_geometry_to(i)
+        return geometry.road, geometry.distance_km
 
 
 class OSRMRouter:
@@ -428,5 +475,5 @@ def straight_line_km(a: LatLon, b: LatLon) -> float:
     return float(haversine_m(a[0], a[1], b[0], b[1])) / 1000.0
 
 
-__all__ = ["Router", "BuiltinRouter", "OSRMRouter", "RoutingUnavailable", "get_router", "reset_router_cache",
-           "straight_line_km"]
+__all__ = ["Router", "BuiltinRouter", "OSRMRouter", "RoutingUnavailable", "RouteGeometry",
+           "get_router", "reset_router_cache", "straight_line_km"]
