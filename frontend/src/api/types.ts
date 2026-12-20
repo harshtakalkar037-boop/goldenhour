@@ -144,7 +144,7 @@ export interface DispatchCard {
   route?: [number, number][];
   route_geometry?: {
     road: [number, number][];
-    access: [ [number, number][] ];
+    access: [number, number][] [];
     distance_km: number;
   } | null;
   distance_km?: number | null;
