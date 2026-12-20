@@ -140,7 +140,13 @@ export interface DispatchCard {
   penalties: Record<string, number>;
   meets_severity: boolean;
   within_golden_hour: boolean;
+  /** Road-only route; estimated access connectors are exposed separately. */
   route?: [number, number][];
+  route_geometry?: {
+    road: [number, number][];
+    access: [ [number, number][] ];
+    distance_km: number;
+  } | null;
   distance_km?: number | null;
 }
 
