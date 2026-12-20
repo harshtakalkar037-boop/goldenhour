@@ -102,6 +102,24 @@ def test_route_is_continuous(square):
     assert km == pytest.approx(3 * straight_line_km((10.0, 70.0), (10.0, 70.1)), rel=0.05)
 
 
+def test_route_geometry_separates_off_road_access_from_road(square):
+    router, _ = square
+    origin = (10.001, 70.01)  # about 111 m north of the mapped road
+    target = (10.001, 70.04)
+    travel = router.travel_from(origin, [target])
+    geometry = travel.route_geometry_to(0)
+    assert geometry is not None
+    assert geometry.road[0] != [origin[0], origin[1]]
+    assert geometry.road[-1] != [target[0], target[1]]
+    assert len(geometry.access) == 2
+    assert geometry.access[0][0] == [origin[0], origin[1]]
+    assert geometry.access[1][-1] == [target[0], target[1]]
+    assert all(abs(point[0] - 10.0) < 0.00001 for point in geometry.road)
+    road_only, distance = travel.route_to(0)
+    assert road_only == geometry.road
+    assert distance == pytest.approx(geometry.distance_km)
+
+
 def test_far_points_do_not_snap(square):
     router, _ = square
     tr = router.travel_from((12.0, 72.0), [(10.0, 70.0)])
